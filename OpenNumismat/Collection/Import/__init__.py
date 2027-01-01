@@ -146,7 +146,8 @@ class _Import2(QObject):
                         break
 
                     record = model.record()
-                    self._setRecord(record, row)
+                    if self._setRecord(record, row) is False:
+                        continue
                     # TODO: If record isn't filled, don't append it
                     model.appendRecord(record)
                     imported_count += 1

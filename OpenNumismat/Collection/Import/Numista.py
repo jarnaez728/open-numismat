@@ -2,9 +2,11 @@
 
 import json
 import re
+from collections import Counter
 
 from PySide6.QtCore import Qt, QUrl, QMargins
 from PySide6.QtGui import QDesktopServices, QImage
+from PySide6.QtSql import QSqlQuery
 from PySide6.QtWidgets import QApplication, QDialog, QVBoxLayout, QMessageBox
 from PySide6.QtWebEngineCore import QWebEnginePage
 from PySide6.QtWebEngineWidgets import QWebEngineView as QWebView
@@ -13,6 +15,7 @@ from OpenNumismat.Collection.Import import _Import2
 from OpenNumismat.Settings import Settings
 from OpenNumismat.Tools.Converters import numberToFraction
 from OpenNumismat.Tools.CachedPoolManager import CachedPoolManager
+from OpenNumismat.Tools.db_utils import execute_query
 from OpenNumismat.Tools.DialogDecorators import storeDlgSizeDecorator
 
 numistaAvailable = True
@@ -126,6 +129,31 @@ class ImportNumista(_Import2):
             return True
         return numistaAvailable
     
+    def importData(self, src, model):
+        self.owned_coins = self._countOwnedCoins(model.database())
+        self.skipped_count = 0
+
+        super().importData(src, model)
+
+    def _countOwnedCoins(self, db):
+        coins = Counter()
+
+        query = QSqlQuery(db)
+        sql = ("SELECT url, year, mintmark, quantity FROM coins"
+               " WHERE url LIKE '%numista.com%'"
+               " AND IFNULL(status, '')<>'wish'")
+        execute_query(query, sql)
+        while query.next():
+            # Both ".../catalogue/pieces420.html" and ".../420" forms are used
+            match = re.search(r'numista\.com/(?:catalogue/)?[a-z]*(\d+)',
+                              query.value(0))
+            if match:
+                key = (int(match.group(1)), str(query.value(1) or ''),
+                       str(query.value(2) or ''))
+                coins[key] += int(query.value(3) or 1)
+
+        return coins
+
     def _download_cache(self, url, get_image=False):
         headers = None
         if not get_image:
@@ -223,6 +251,17 @@ class ImportNumista(_Import2):
         if 'issuer' not in item['type']:
             item['type']['issuer'] = {'name': ''}
 
+        # Skip coins already present in the collection before requesting
+        # their details, to save the API quota
+        key = (item['type']['id'], str(item['issue']['year'] or ''),
+               item['issue']['mint_letter'])
+        owned_count = min(self.owned_coins[key], item['quantity'])
+        self.owned_coins[key] -= owned_count
+        quantity = item['quantity'] - owned_count
+        if owned_count and not quantity:
+            self.skipped_count += 1
+            return False
+
         record.setValue('title', item['type']['title'])
         record.setValue('country', item['type']['issuer']['name'])
         record.setValue('features', '\n'.join((item['issue']['comment'], item['private_comment'], item['public_comment'])))
@@ -234,7 +273,7 @@ class ImportNumista(_Import2):
         record.setValue('year', item['issue']['year'])
         record.setValue('mintmark', item['issue']['mint_letter'])
         record.setValue('mintage', item['issue']['mintage'])
-        record.setValue('quantity', item['quantity'])
+        record.setValue('quantity', quantity)
         record.setValue('payprice', item['price']['value'])
         record.setValue('category', item['type']['category'])
 
@@ -242,7 +281,8 @@ class ImportNumista(_Import2):
         url = f"{self.ENDPOINT}/types/{type_id}?lang={self.language}"
         raw_data = self._download_cache(url)
         if not raw_data:
-            return
+            # An incomplete record would be skipped by the next import
+            return False
 
         item_data = json.loads(raw_data)
 
@@ -372,5 +412,8 @@ class ImportNumista(_Import2):
     def _showResult(self, imported_count, rows_count):
         text = self.tr("Imported %d of %d records from Numista") % (
             imported_count, rows_count)
+        if self.skipped_count:
+            text += '\n' + self.tr("%d already in the collection") % (
+                self.skipped_count)
         title = QApplication.translate('_Import2', "Importing")
         QMessageBox.information(self.parent(), title, text)

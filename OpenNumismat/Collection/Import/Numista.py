@@ -147,8 +147,13 @@ class ImportNumista(_Import2):
             match = re.search(r'numista\.com/(?:catalogue/)?[a-z]*(\d+)',
                               query.value(0))
             if match:
-                key = (int(match.group(1)), str(query.value(1) or ''),
-                       str(query.value(2) or ''))
+                type_id = int(match.group(1))
+                issue = re.search(r'#issueId=(\d+)', query.value(0))
+                if issue:
+                    key = (type_id, int(issue.group(1)))
+                else:
+                    key = (type_id, str(query.value(1) or ''),
+                           str(query.value(2) or ''))
                 coins[key] += int(query.value(3) or 1)
 
         return coins
@@ -252,12 +257,19 @@ class ImportNumista(_Import2):
 
         # Skip coins already present in the collection before requesting
         # their details, to save the API quota
-        key = (item['type']['id'], str(item['issue']['year'] or ''),
-               item['issue']['mint_letter'])
-        owned_count = min(self.owned_coins[key], item['quantity'])
-        self.owned_coins[key] -= owned_count
-        quantity = item['quantity'] - owned_count
-        if owned_count and not quantity:
+        issue_id = item['issue'].get('id')
+        keys = []
+        if issue_id:
+            keys.append((item['type']['id'], issue_id))
+        # Records without an issue ID are matched by year and mint mark
+        keys.append((item['type']['id'], str(item['issue']['year'] or ''),
+                     item['issue']['mint_letter']))
+        quantity = item['quantity']
+        for key in keys:
+            owned_count = min(self.owned_coins[key], quantity)
+            self.owned_coins[key] -= owned_count
+            quantity -= owned_count
+        if not quantity:
             self.skipped_count += 1
             return False
 
@@ -300,7 +312,11 @@ class ImportNumista(_Import2):
                     record.setValue('unit', denomination)
             if 'currency' in item_data['value']:
                 record.setValue('period', item_data['value']['currency']['full_name'])
-        record.setValue('url', item_data['url'])
+        coin_url = item_data['url']
+        if issue_id:
+            # Browsers ignore the fragment, but it identifies the issue
+            coin_url += f"#issueId={issue_id}"
+        record.setValue('url', coin_url)
         if 'type' in item_data:
             record.setValue('type', item_data['type'])
         if 'series' in item_data:
@@ -373,8 +389,7 @@ class ImportNumista(_Import2):
                 image = self._getImage(img_url)
                 record.setValue('edgeimg', image)
 
-        if 'id' in item['issue']:
-            issue_id = item['issue']['id']
+        if issue_id:
             url = self.ENDPOINT + '/types/' + str(type_id) + '/issues/' + str(issue_id) + '/prices' + \
                 '?lang=' + self.language + '&currency=' + self.currency
             raw_data = self._download_cache(url)

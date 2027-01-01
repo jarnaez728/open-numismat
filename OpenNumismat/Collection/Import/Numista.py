@@ -97,7 +97,12 @@ class ImportNumista(_Import2):
         super().__init__(parent)
 
         settings = Settings()
-        if settings['numista_api_key'] and settings['numista_client_id']:
+        # Client credentials give access to the account of the API key owner,
+        # so they are only allowed with the user's own key
+        self.own_account = bool(settings['numista_api_key'] and
+                                settings['numista_own_account'])
+        if self.own_account or (settings['numista_api_key'] and
+                                settings['numista_client_id']):
             self.NUMISTA_API_KEY = settings['numista_api_key']
             self.NUMISTA_CLIENT_ID = settings['numista_client_id']
         else:
@@ -116,7 +121,8 @@ class ImportNumista(_Import2):
     @staticmethod
     def isAvailable():
         settings = Settings()
-        if settings['numista_api_key'] and settings['numista_client_id']:
+        if settings['numista_api_key'] and (settings['numista_client_id'] or
+                                            settings['numista_own_account']):
             return True
         return numistaAvailable
     
@@ -136,39 +142,52 @@ class ImportNumista(_Import2):
         
         return raw_data
 
-    def _connect(self, src):
+    def _authorize(self):
         dialog = NumistaAuthentication(self.parent())
 
         try:
-            result = dialog.exec()
-            if result == QDialog.Accepted:
-                url = (f"{self.ENDPOINT}/oauth_token?"
-                       f"code={dialog.authorization_code}"
-                       f"&client_id={self.NUMISTA_CLIENT_ID}"
-                       f"&client_secret={self.NUMISTA_API_KEY}"
-                       "&redirect_uri=local")
-                response_data = self.http.get(url, cache=False)
-                if not response_data:
-                    return False
+            if dialog.exec() == QDialog.Accepted:
+                return dialog.authorization_code
 
-                data = json.loads(response_data.decode())
-                access_token = data['access_token']
-                user_id = data['user_id']
-
-                url = f"{self.ENDPOINT}/users/{user_id}/collected_items?lang={self.language}"
-                headers = {'Numista-API-Key': self.NUMISTA_API_KEY,
-                           'Authorization': f'Bearer {access_token}'}
-                response_data = self.http.get(url, headers=headers, cache=False)
-                if not response_data:
-                    return False
-
-                self.coins_data = json.loads(response_data.decode())
-
-                return True
-
-            return False
+            return None
         finally:
             dialog.deleteLater()
+
+    def _connect(self, src):
+        if self.own_account:
+            url = (f"{self.ENDPOINT}/oauth_token?"
+                   "grant_type=client_credentials"
+                   "&scope=view_collection")
+        else:
+            authorization_code = self._authorize()
+            if not authorization_code:
+                return False
+
+            url = (f"{self.ENDPOINT}/oauth_token?"
+                   f"code={authorization_code}"
+                   f"&client_id={self.NUMISTA_CLIENT_ID}"
+                   f"&client_secret={self.NUMISTA_API_KEY}"
+                   "&redirect_uri=local")
+
+        headers = {'Numista-API-Key': self.NUMISTA_API_KEY}
+        response_data = self.http.get(url, headers=headers, cache=False)
+        if not response_data:
+            return False
+
+        data = json.loads(response_data.decode())
+        access_token = data['access_token']
+        user_id = data['user_id']
+
+        url = f"{self.ENDPOINT}/users/{user_id}/collected_items?lang={self.language}"
+        headers = {'Numista-API-Key': self.NUMISTA_API_KEY,
+                   'Authorization': f'Bearer {access_token}'}
+        response_data = self.http.get(url, headers=headers, cache=False)
+        if not response_data:
+            return False
+
+        self.coins_data = json.loads(response_data.decode())
+
+        return True
 
     def _getRowsCount(self, connection):
         return len(self.coins_data['items'])

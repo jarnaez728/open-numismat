@@ -885,6 +885,14 @@ class ImportSettingsPage(QWidget):
         self.numista_client_id.setText(settings['numista_client_id'])
         fLayout.addRow(self.tr("Client ID"), self.numista_client_id)
 
+        self.numista_own_account = QCheckBox(
+            self.tr("Use the account of this API key (no login)"), self)
+        self.numista_own_account.setChecked(settings['numista_own_account'])
+        self.numista_own_account.setEnabled(bool(settings['numista_api_key']))
+        self.numista_api_key.textChanged.connect(
+            lambda text: self.numista_own_account.setEnabled(bool(text)))
+        fLayout.addRow(self.numista_own_account)
+
         self.numista_split_denomination = QCheckBox(self.tr("Split denomination"), self)
         self.numista_split_denomination.setChecked(settings['numista_split_denomination'])
         fLayout.addRow(self.numista_split_denomination)
@@ -943,6 +951,7 @@ class ImportSettingsPage(QWidget):
         settings['ans_trim_title'] = self.ans_trim_title.isChecked()
         settings['numista_api_key'] = self.numista_api_key.text()
         settings['numista_client_id'] = self.numista_client_id.text()
+        settings['numista_own_account'] = self.numista_own_account.isChecked()
         settings['numista_split_denomination'] = self.numista_split_denomination.isChecked()
         settings['numista_currency'] = self.numista_currency.currentData()
 

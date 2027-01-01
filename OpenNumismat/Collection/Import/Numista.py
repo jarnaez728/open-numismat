@@ -13,7 +13,6 @@ from OpenNumismat.Collection.Import import _Import2
 from OpenNumismat.Settings import Settings
 from OpenNumismat.Tools.Converters import numberToFraction
 from OpenNumismat.Tools.CachedPoolManager import CachedPoolManager
-from OpenNumismat.Tools.DialogDecorators import storeDlgSizeDecorator
 
 numistaAvailable = True
 
@@ -33,7 +32,6 @@ class WebEnginePage(QWebEnginePage):
         return super().acceptNavigationRequest(url, type_, isMainFrame)
 
 
-@storeDlgSizeDecorator
 class NumistaAuthentication(QDialog):
 
     def __init__(self, parent):
@@ -69,6 +67,7 @@ class NumistaAuthentication(QDialog):
         self.setLayout(layout)
 
         self.setWindowTitle("Numista")
+        self.resize(500, 500)
 
     def onLinkClicked(self, url):
         executor = QDesktopServices()
